@@ -102,7 +102,8 @@ class InfisicalBootstrap:
 
 
 class InfisicalFetcher:
-    """Reads secrets from one environment of one Infisical project.
+    """Reads secrets from the environment defined during initialization (or shared environment, as a fallback). All
+    from of one Infisical project.
 
     Infisical secret imports are not followed. Logs in with Universal Auth on the first read.
     """
@@ -117,10 +118,10 @@ class InfisicalFetcher:
         Args:
             name: The secret's name.
             fallback_to_shared_env: Whether to fall back to the shared environment when the secret does not exist in
-            the current environment.
+                the current environment.
 
         Returns:
-            The secret's value, or None when the secret does not exist in the environment.
+            The secret's value, or None when the secret does not exist in the environment or the shared environment.
 
         Raises:
             SecretsError: If logging in or reading the secret fails.
@@ -136,11 +137,11 @@ class InfisicalFetcher:
 
         secret = self._try_fetch(fetch_params, client)
 
-        if not self._is_secret_valid(secret) and fallback_to_shared_env and self._bootstrap.env_slug != SHARED_ENV_SLUG:
+        if not self._has_value(secret) and fallback_to_shared_env and self._bootstrap.env_slug != SHARED_ENV_SLUG:
             fetch_params["environment_slug"] = SHARED_ENV_SLUG
             secret = self._try_fetch(fetch_params, client)
 
-        return secret if self._is_secret_valid(secret) else None
+        return secret if self._has_value(secret) else None
 
     def _try_fetch(self, fetch_params: dict[str, Any], client: InfisicalSDKClient) -> str | None:
         try:
@@ -156,7 +157,7 @@ class InfisicalFetcher:
         return secret.secretValue
 
     @staticmethod
-    def _is_secret_valid(value: str | None) -> bool:
+    def _has_value(value: str | None) -> bool:
         return value is not None and value.strip() != ""
 
     def _logged_in_client(self) -> InfisicalSDKClient:

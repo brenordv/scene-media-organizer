@@ -79,7 +79,8 @@ Give the machine identity read access to the project. A plain `http://` host wor
 
 ### Secrets in Infisical
 
-All are read from the root path (`/`) of `INFISICAL_ENV`. Surrounding whitespace is ignored.
+All are read from the root path (`/`) of `INFISICAL_ENV`. Surrounding whitespace is ignored. All secrets will be fetched
+from the explicitly defined environment, and from the shared environment as a fallback.
 
 | Secret                                        | Required | Purpose                                                                                          |
 |-----------------------------------------------|----------|--------------------------------------------------------------------------------------------------|

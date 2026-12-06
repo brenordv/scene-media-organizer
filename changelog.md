@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.0
+
+### Updating
+1. Added a fallback check for secrets: When the secrets are not in the main (production/dev) environments, it will also check the shared environments.
+   - Required secrets will still fail if not found. 
+
+
 ## 3.0.0
 
 Settings move to Infisical, the database schema is managed by migrations at startup, and the client follows media identifier 2.0.
