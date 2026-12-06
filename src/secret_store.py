@@ -6,7 +6,7 @@ Secret values, the client id and the client secret never appear in this module's
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Self
+from typing import Any, Self
 from urllib.parse import urlsplit
 
 import requests
@@ -96,7 +96,8 @@ class InfisicalBootstrap:
     def source(self) -> str:
         """Where the secrets are read from: host, project, path and environment, never a credential."""
         return (
-            f"Infisical at {self.host}, project {self.project_id}, path '{SECRET_PATH}', environment '{self.env_slug}'"
+            f"Infisical at {self.host}, project {self.project_id}, path '{SECRET_PATH}', "
+            f"environment '{self.env_slug}'/'{SHARED_ENV_SLUG}'"
         )
 
 
@@ -115,7 +116,8 @@ class InfisicalFetcher:
 
         Args:
             name: The secret's name.
-            fallback_to_shared_env: Whether to fall back to the shared environment when the secret does not exist in the current environment.
+            fallback_to_shared_env: Whether to fall back to the shared environment when the secret does not exist in
+            the current environment.
 
         Returns:
             The secret's value, or None when the secret does not exist in the environment.
@@ -134,23 +136,28 @@ class InfisicalFetcher:
 
         secret = self._try_fetch(fetch_params, client)
 
-        if secret is None and fallback_to_shared_env and self._bootstrap.env_slug != SHARED_ENV_SLUG:
+        if not self._is_secret_valid(secret) and fallback_to_shared_env and self._bootstrap.env_slug != SHARED_ENV_SLUG:
             fetch_params["environment_slug"] = SHARED_ENV_SLUG
             secret = self._try_fetch(fetch_params, client)
 
-        return None if secret is None else secret
+        return secret if self._is_secret_valid(secret) else None
 
-    def _try_fetch(self, fetch_params: dict, client: InfisicalSDKClient) -> str | None:
+    def _try_fetch(self, fetch_params: dict[str, Any], client: InfisicalSDKClient) -> str | None:
         try:
             secret = client.secrets.get_secret_by_name(**fetch_params)
         except (InfisicalError, requests.RequestException) as e:
             if isinstance(e, APIError) and e.status_code == _NOT_FOUND:
                 return None
             raise SecretsError(
-                f"Reading secret '{fetch_params.get("secret_name")}' from {self._bootstrap.source} failed ({_describe_failure(e)})."
+                f"Reading secret '{fetch_params.get('secret_name')}' from {self._bootstrap.source} "
+                f"failed ({_describe_failure(e)})."
             ) from e
 
         return secret.secretValue
+
+    @staticmethod
+    def _is_secret_valid(value: str | None) -> bool:
+        return value is not None and value.strip() != ""
 
     def _logged_in_client(self) -> InfisicalSDKClient:
         if self._client is not None:
