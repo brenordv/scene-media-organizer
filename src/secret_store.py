@@ -6,7 +6,7 @@ Secret values, the client id and the client secret never appear in this module's
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Self
+from typing import Any, Self
 from urllib.parse import urlsplit
 
 import requests
@@ -20,8 +20,10 @@ REQUIRED_BOOTSTRAP_VARIABLES = (
     "INFISICAL_MEDIA_ORGANIZER_PROJECT_ID",
 )
 DEFAULT_ENV_SLUG = "dev"
+SHARED_ENV_SLUG = "shared"
 SECRET_PATH = "/"
 _NOT_FOUND = 404
+_default_store: SecretStore | None = None
 
 
 class SecretsError(Exception):
@@ -94,12 +96,14 @@ class InfisicalBootstrap:
     def source(self) -> str:
         """Where the secrets are read from: host, project, path and environment, never a credential."""
         return (
-            f"Infisical at {self.host}, project {self.project_id}, path '{SECRET_PATH}', environment '{self.env_slug}'"
+            f"Infisical at {self.host}, project {self.project_id}, path '{SECRET_PATH}', "
+            f"environment '{self.env_slug}'/'{SHARED_ENV_SLUG}'"
         )
 
 
 class InfisicalFetcher:
-    """Reads secrets from one environment of one Infisical project.
+    """Reads secrets from the environment defined during initialization (or shared environment, as a fallback). All
+    from of one Infisical project.
 
     Infisical secret imports are not followed. Logs in with Universal Auth on the first read.
     """
@@ -108,35 +112,53 @@ class InfisicalFetcher:
         self._bootstrap = bootstrap
         self._client: InfisicalSDKClient | None = None
 
-    def fetch(self, name: str) -> str | None:
+    def fetch(self, name: str, fallback_to_shared_env: bool = True) -> str | None:
         """Read one secret.
 
         Args:
             name: The secret's name.
+            fallback_to_shared_env: Whether to fall back to the shared environment when the secret does not exist in
+                the current environment.
 
         Returns:
-            The secret's value, or None when the secret does not exist in the environment.
+            The secret's value, or None when the secret does not exist in the environment or the shared environment.
 
         Raises:
             SecretsError: If logging in or reading the secret fails.
         """
         client = self._logged_in_client()
+        fetch_params = {
+            "secret_name": name,
+            "project_id": self._bootstrap.project_id,
+            "environment_slug": self._bootstrap.env_slug,
+            "secret_path": SECRET_PATH,
+            "include_imports": False,
+        }
+
+        secret = self._try_fetch(fetch_params, client)
+
+        if not self._has_value(secret) and fallback_to_shared_env and self._bootstrap.env_slug != SHARED_ENV_SLUG:
+            fetch_params["environment_slug"] = SHARED_ENV_SLUG
+            secret = self._try_fetch(fetch_params, client)
+
+        return secret if self._has_value(secret) else None
+
+    def _try_fetch(self, fetch_params: dict[str, Any], client: InfisicalSDKClient) -> str | None:
         try:
-            secret = client.secrets.get_secret_by_name(
-                secret_name=name,
-                project_id=self._bootstrap.project_id,
-                environment_slug=self._bootstrap.env_slug,
-                secret_path=SECRET_PATH,
-                include_imports=False,
-            )
+            secret = client.secrets.get_secret_by_name(**fetch_params)
         except (InfisicalError, requests.RequestException) as e:
             if isinstance(e, APIError) and e.status_code == _NOT_FOUND:
                 return None
             raise SecretsError(
-                f"Reading secret '{name}' from {self._bootstrap.source} failed ({_describe_failure(e)})."
+                f"Reading secret '{fetch_params.get('secret_name')}' from {self._bootstrap.source} "
+                f"failed ({_describe_failure(e)})."
             ) from e
 
         return secret.secretValue
+
+    @staticmethod
+    def _has_value(value: str | None) -> bool:
+        return value is not None and value.strip() != ""
 
     def _logged_in_client(self) -> InfisicalSDKClient:
         if self._client is not None:
@@ -222,9 +244,6 @@ class SecretStore:
                 "and check INFISICAL_ENV and INFISICAL_MEDIA_ORGANIZER_PROJECT_ID."
             )
         return value
-
-
-_default_store: SecretStore | None = None
 
 
 def get_secret_store() -> SecretStore:

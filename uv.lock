@@ -1423,7 +1423,7 @@ wheels = [
 
 [[package]]
 name = "scene-media-organizer"
-version = "3.0.0"
+version = "3.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "infisicalsdk" },

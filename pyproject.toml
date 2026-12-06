@@ -1,6 +1,6 @@
 [project]
 name = "scene-media-organizer"
-version = "3.0.0"
+version = "3.1.0"
 description = "Watches a folder for new media files, identifies them, and organizes them into movie/series libraries."
 readme = "readme.md"
 requires-python = ">=3.14"

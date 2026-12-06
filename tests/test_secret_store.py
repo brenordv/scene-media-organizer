@@ -149,7 +149,8 @@ def test_from_env_host_with_credentials_query_or_fragment_raises_without_echoing
 
 def test_source_names_host_project_path_and_environment() -> None:
     assert (
-        BOOTSTRAP.source == "Infisical at https://infisical.example, project project-42, path '/', environment 'prod'"
+        BOOTSTRAP.source == "Infisical at https://infisical.example, project project-42, path '/', environment 'prod'/"
+        "'shared'"
     )
 
 
@@ -258,6 +259,114 @@ def test_fetch_missing_secret_returns_none(monkeypatch: pytest.MonkeyPatch) -> N
     _use_infisical(monkeypatch, FakeInfisical({}))
 
     assert InfisicalFetcher(BOOTSTRAP).fetch("MEDIA_ORGANIZER_MQTT_PASSWORD") is None
+
+
+def test_fetch_secret_missing_from_the_environment_reads_it_from_the_shared_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _use_infisical(monkeypatch, FakeInfisical({("shared", "MEDIA_ORGANIZER_MQTT_HOST"): "mqtt.lan"}))
+
+    value = InfisicalFetcher(BOOTSTRAP).fetch("MEDIA_ORGANIZER_MQTT_HOST")
+
+    assert value == "mqtt.lan"
+    assert fake.reads[1] == {
+        "secret_name": "MEDIA_ORGANIZER_MQTT_HOST",
+        "project_id": "project-42",
+        "environment_slug": "shared",
+        "secret_path": "/",
+        "include_imports": False,
+    }
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_fetch_blank_secret_in_the_environment_reads_it_from_the_shared_environment(
+    monkeypatch: pytest.MonkeyPatch, blank: str
+) -> None:
+    _use_infisical(
+        monkeypatch,
+        FakeInfisical(
+            {
+                ("prod", "MEDIA_ORGANIZER_MQTT_HOST"): blank,
+                ("shared", "MEDIA_ORGANIZER_MQTT_HOST"): "mqtt.lan",
+            }
+        ),
+    )
+
+    assert InfisicalFetcher(BOOTSTRAP).fetch("MEDIA_ORGANIZER_MQTT_HOST") == "mqtt.lan"
+
+
+def test_fetch_secret_in_the_environment_does_not_read_the_shared_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _use_infisical(
+        monkeypatch,
+        FakeInfisical(
+            {
+                ("prod", "MEDIA_ORGANIZER_MQTT_HOST"): "mqtt.prod.lan",
+                ("shared", "MEDIA_ORGANIZER_MQTT_HOST"): "mqtt.shared.lan",
+            }
+        ),
+    )
+
+    value = InfisicalFetcher(BOOTSTRAP).fetch("MEDIA_ORGANIZER_MQTT_HOST")
+
+    assert value == "mqtt.prod.lan"
+    assert [read["environment_slug"] for read in fake.reads] == ["prod"]
+
+
+def test_fetch_with_fallback_off_missing_secret_returns_none_without_reading_the_shared_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _use_infisical(monkeypatch, FakeInfisical({("shared", "MEDIA_ORGANIZER_MQTT_HOST"): "mqtt.lan"}))
+
+    value = InfisicalFetcher(BOOTSTRAP).fetch("MEDIA_ORGANIZER_MQTT_HOST", fallback_to_shared_env=False)
+
+    assert value is None
+    assert [read["environment_slug"] for read in fake.reads] == ["prod"]
+
+
+def test_fetch_from_the_shared_environment_missing_secret_reads_it_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _use_infisical(monkeypatch, FakeInfisical({}))
+    bootstrap = InfisicalBootstrap.from_env({**REQUIRED_BOOTSTRAP_ENV, "INFISICAL_ENV": "shared"})
+
+    value = InfisicalFetcher(bootstrap).fetch("MEDIA_ORGANIZER_MQTT_HOST")
+
+    assert value is None
+    assert [read["environment_slug"] for read in fake.reads] == ["shared"]
+
+
+def test_fetch_failure_in_the_environment_raises_without_reading_the_shared_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _use_infisical(
+        monkeypatch,
+        FakeInfisical(
+            {
+                ("prod", "MEDIA_ORGANIZER_MQTT_HOST"): APIError("Permission denied", 403, {}),
+                ("shared", "MEDIA_ORGANIZER_MQTT_HOST"): "mqtt.lan",
+            }
+        ),
+    )
+
+    with pytest.raises(SecretsError):
+        InfisicalFetcher(BOOTSTRAP).fetch("MEDIA_ORGANIZER_MQTT_HOST")
+
+    assert [read["environment_slug"] for read in fake.reads] == ["prod"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [APIError("Permission denied", 403, {}), requests.ConnectionError("connection refused")],
+)
+def test_fetch_failure_in_the_shared_environment_raises_naming_the_secret_without_credentials(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    _use_infisical(monkeypatch, FakeInfisical({("shared", "MEDIA_ORGANIZER_MQTT_HOST"): error}))
+
+    with pytest.raises(SecretsError, match="Reading secret 'MEDIA_ORGANIZER_MQTT_HOST'") as raised:
+        InfisicalFetcher(BOOTSTRAP).fetch("MEDIA_ORGANIZER_MQTT_HOST")
+
+    assert CLIENT_SECRET not in _rendered(raised.value)
 
 
 @pytest.mark.parametrize(
